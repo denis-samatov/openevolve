@@ -443,9 +443,19 @@ if __name__ == "__main__":
 class TestMemoryLimit(ProcessTestCase):
     def test_a_program_over_the_limit_fails(self):
         evaluator = self.evaluator(memory_limit_mb=500, max_retries=1)
-        in_child = "kept = bytearray(b'x') * (600 << 20); time.sleep(60)"
+        # Exercise the RSS limit in both the evaluator and its child. Keep each
+        # page active until a sample is taken, even under memory pressure.
+        touch = """
+pages = memoryview(kept).cast("B")[::4096]
+active = bytes(pages)
+until = time.monotonic() + 60
+while time.monotonic() < until:
+    pages[:] = active
+    time.sleep(0.01)
+"""
+        in_child = "kept = bytearray(b'x') * (600 << 20)" + touch
         for program in (
-            "kept = np.ones(600 << 17)\ntime.sleep(60)",
+            "kept = np.ones(600 << 17)" + touch,
             "time.sleep(0.5)\n" + self.start_child(in_child) + "time.sleep(60)",
         ):
             with self.subTest(program):
