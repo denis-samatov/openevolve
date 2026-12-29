@@ -458,7 +458,16 @@ class TestMemoryLimit(ProcessTestCase):
 
     def test_memory_of_earlier_programs_does_not_count(self):
         evaluator = self.evaluator(memory_limit_mb=700)
-        program = "KEPT.append(np.ones(250 << 17))\ntime.sleep(0.3)"
+        # The evaluator accounts for RSS. Keep one word on each page active so that
+        # the OS cannot reclaim idle arrays before the next memory sample.
+        program = """
+KEPT.append(np.ones(250 << 17))
+until = time.monotonic() + 0.3
+while time.monotonic() < until:
+    for array in KEPT:
+        array[::512] += 1
+    time.sleep(0.01)
+"""
         results = [self.evaluate(evaluator, program)[0] for _ in range(3)]
         self.assertEqual([r.get("combined_score") for r in results], [1.0] * 3)
         self.assertEqual(len({r["pid"] for r in results}), 2)
@@ -515,7 +524,13 @@ class TestRun(ProcessTestCase):
         return engine, sorted(added, key=lambda program: program.iteration_found)
 
     def test_run_goes_on_after_every_kind_of_failure(self):
-        memory = "kept = np.ones(900 << 17)\ntime.sleep(60)"
+        memory = """
+kept = np.ones(900 << 17)
+until = time.monotonic() + 60
+while time.monotonic() < until:
+    kept[::512] += 1
+    time.sleep(0.01)
+"""
         programs = ["os.abort()", HOLDS_THE_GIL, "sys.exit(0)", memory, "pass", GOOD + "  # 2"]
         engine, added = self.run_programs(programs, timeout=2, memory_limit_mb=700)
         self.assertEqual([p.metrics for p in added[1:5]], [FAILED, TIMED_OUT, FAILED, FAILED])
